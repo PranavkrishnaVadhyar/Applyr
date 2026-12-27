@@ -2,20 +2,35 @@ if (typeof importScripts === "function") importScripts("config.js");
 const API_URL = globalThis.APPLYR_API_URL || "https://applyr-backend.vercel.app";
 let refreshPromise = null;
 
+async function apiFetch(path, options) {
+  try {
+    return await fetch(API_URL + path, options);
+  } catch {
+    throw new Error("Cannot reach " + API_URL + ". Check your connection and the extension’s site access.");
+  }
+}
+
 async function readResponse(response) {
-  const data = await response.json().catch(() => ({}));
+  const data = await response.json().catch(() => null);
   if (!response.ok) {
-    const error = new Error(typeof data.detail === "string" ? data.detail : "Request failed (" + response.status + ")");
+    const error = new Error(typeof data?.detail === "string" ? data.detail : "Applyr request failed (" + response.status + "). Please try again.");
     error.status = response.status;
     throw error;
   }
+  if (data === null) throw new Error("Unexpected response from Applyr. Check the backend URL.");
+  return data;
+}
+
+async function readSession(response) {
+  const data = await readResponse(response);
+  if (!data.access_token || !data.refresh_token) throw new Error("Applyr returned an incomplete session. Sign in again.");
   return data;
 }
 
 async function refreshSession(oldSession) {
   if (!refreshPromise) {
     refreshPromise = (async () => {
-      const data = await readResponse(await fetch(API_URL + "/api/auth/refresh", {
+      const data = await readSession(await apiFetch("/api/auth/refresh", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refresh_token: oldSession.refresh_token }),
       }));
@@ -32,7 +47,7 @@ async function authorizedRequest(path, body, method = "POST", expectedRefreshTok
   let { session } = await chrome.storage.session.get("session");
   if (!session) throw new Error("Sign in to Applyr first.");
   if (expectedRefreshToken && session.refresh_token !== expectedRefreshToken) throw new Error("Session changed. Arm detection again.");
-  const send = () => fetch(API_URL + path, {
+  const send = () => apiFetch(path, {
     method,
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.access_token },
     body: JSON.stringify(body),
@@ -51,7 +66,10 @@ async function authorizedRequest(path, body, method = "POST", expectedRefreshTok
       throw error;
     }
   }
-  if (response.status === 401) await chrome.storage.session.remove("session");
+  if (response.status === 401) {
+    const current = await chrome.storage.session.get("session");
+    if (current.session?.refresh_token === session.refresh_token) await chrome.storage.session.remove("session");
+  }
   return readResponse(response);
 }
 
@@ -67,7 +85,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.action === "signin") {
       await chrome.storage.session.remove("submissionWatch");
       await chrome.storage.session.remove("workspaceProgress");
-      const session = await readResponse(await fetch(API_URL + "/api/auth/signin", {
+      const session = await readSession(await apiFetch("/api/auth/signin", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: message.email, password: message.password }),
       }));

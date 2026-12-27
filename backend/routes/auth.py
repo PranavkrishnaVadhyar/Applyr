@@ -74,6 +74,8 @@ def signin(payload: LoginRequest, response: Response, supabase: Client = Depends
     try:
         result = supabase.auth.sign_in_with_password(payload.model_dump())
     except AuthApiError as exc:
+        if exc.status >= 500:
+            raise HTTPException(503, "Authentication service unavailable") from exc
         raise HTTPException(401, "Unable to sign in. Check your credentials and email confirmation.") from exc
     if not result.session or not result.user:
         raise HTTPException(401, "Invalid credentials")

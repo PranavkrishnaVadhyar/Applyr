@@ -1,4 +1,8 @@
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from httpx import RequestError
+from supabase_auth.errors import AuthRetryableError
+import logging
 from fastapi.middleware.cors import CORSMiddleware
 import os
 import uvicorn
@@ -11,6 +15,15 @@ app = FastAPI(
     description="A FastAPI backend powered by Supabase",
     version="2.0.0"
 )
+
+
+@app.exception_handler(RequestError)
+@app.exception_handler(AuthRetryableError)
+async def upstream_unavailable(request, exc):
+    logging.getLogger(__name__).warning("Upstream unavailable route=%s type=%s",
+                                        request.scope["route"].path, type(exc).__name__)
+    return JSONResponse(status_code=503, headers={"Cache-Control": "no-store"},
+                        content={"detail": "Applyr cannot reach a required service. Please try again later."})
 
 
 # CORS configuration
